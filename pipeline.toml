@@ -1,0 +1,90 @@
+# Single source of truth for the whole pipeline. The Python orchestrator reads
+# this file and generates data/run/fetcher.json for Go, plus encoder flags.
+
+[paths]
+staging  = "data/staging"    # Go -> C++   (contracts/FORMAT.md §1)
+segments = "data/segments"   # C++ -> Py   (contracts/FORMAT.md §2)
+run      = "data/run"        # generated configs, status.json, logs
+
+# Disk is a hard constraint on this machine (68 GB free when this was set up).
+# Everything under data_dir counts: staging, segments, bench corpus.
+[budget]
+data_dir    = "data"
+max_gb      = 20      # fetcher pauses when data/ grows past this…
+min_free_gb = 10      # …or when the filesystem has less than this free
+
+# Per-source segment budgets. The encoder deletes the oldest segments first.
+# Sum (~7 GB) + bench corpus (~2.7 GB) + bench segments stays well under max_gb.
+[retention]
+default_gb = 1
+[retention.sources]
+gharchive  = 3
+jetstream  = 2
+wikimedia  = 0.5
+usgs_all_hour = 0.1
+
+[fetcher]
+binary               = "fetcher_go/bin/fetcher"
+workers              = 4      # the ~10.8 MB/s link saturates at about 1 stream; 4 overlaps decode/IO
+default_rate_per_sec = 2.0
+max_retries          = 5
+request_timeout      = "5m"
+metrics_interval     = "5s"
+
+[encoder]
+# impl = "cpp" runs `binary --staging <dir> --segments <dir> --watch --retention-gb … <args>`.
+#   Measured on the 2025-06-04 corpus: ~1.2 GB/s raw at 4 threads (3.4 GB RSS), 8.8× smaller than JSON.
+# impl = "python" runs polyglot.pyencoder, the reference/baseline encoder (~11 MB/s).
+enabled = true
+impl    = "cpp"
+binary  = "json_encoder_cpp/build/release/json_encoder_cli"
+args    = ["--threads", "4"]   # ~0.8 GB RSS per thread on 2025-sized GH Archive hours
+
+[ui]
+port = 8501
+
+[supervisor]
+restart_backoff_max_s = 30
+status_interval_s     = 2
+
+# ---- live sources ------------------------------------------------------------
+# poll      : GET url every interval (one envelope per response)
+# gharchive : hourly .json.gz dumps (one envelope per event; staged gzip'd)
+# sse       : Server-Sent Events stream, resumes via Last-Event-ID
+# jetstream : Bluesky firehose over WebSocket, resumes via ?cursor=time_us
+
+# Bulk, hourly: ~78 MB/h download, ~550 MB/h raw JSON. "latest" = newest published hour.
+[[sources]]
+name  = "gharchive"
+kind  = "gharchive"
+start = "latest"
+
+# True live, high rate: ~440 ev/s, ~230 KB/s (~20 GB/day raw — retention matters).
+[[sources]]
+name         = "jetstream"
+kind         = "jetstream"
+url          = "wss://jetstream2.us-east.bsky.network/subscribe"
+rotate_every = "5s"
+# params = { wantedCollections = ["app.bsky.feed.post"] }   # uncomment to cut volume ~10×
+
+# True live, low rate: ~30 ev/s, ~43 KB/s.
+[[sources]]
+name         = "wikimedia"
+kind         = "sse"
+url          = "https://stream.wikimedia.org/v2/stream/recentchange"
+rotate_every = "5s"
+
+# Small edge cases: revisions, deletions, nulls, empty feeds. KB per minute.
+[[sources]]
+name     = "usgs_all_hour"
+kind     = "poll"
+url      = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson"
+interval = "60s"
+
+# ---- benchmark corpus (`polyglot bench`) -----------------------------------
+# One frozen weekday of GH Archive: ~1.9 GB download, ~13 GB raw JSON, ~4.6M events.
+[[bench.sources]]
+name  = "gharchive"
+kind  = "gharchive"
+start = "2025-06-04-00"
+end   = "2025-06-04-23"
