@@ -95,6 +95,6 @@ inside each one first, then commit the new pins together with the contract chang
 
 ## License
 
-The superproject, `fetcher_go` and `orchestrator_py` are MIT-licensed. `json_encoder_cpp` is
-currently Apache-2.0 (see its `LICENSE`). Third-party C++ dependencies: simdjson (Apache-2.0),
+All four repos (the superproject, `fetcher_go`, `json_encoder_cpp`, `orchestrator_py`) are
+MIT-licensed. Third-party C++ dependencies: simdjson (Apache-2.0),
 zstd (BSD), libdeflate (MIT), Catch2 (BSL-1.0, tests only).

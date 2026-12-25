@@ -27,7 +27,7 @@ The user wanted each part as its own repo. `Polyglot_Pipeline/` is the superproj
 |---|---|---|---|
 | `.` (superproject) | main | (this commit) | `pipeline.toml`, `contracts/`, `Makefile`, `README.md`, this file |
 | `fetcher_go/` | main | 66381d8 | Jetstream `max_replay` + backoff fix, release prep |
-| `json_encoder_cpp/` | main | 184dd23 | the user's pre-existing lilim repo. `feat/encoder` was fast-forward merged into `main` on 2026-12-25 (the branch still points at 81f957d). 81f957d = sparse spill, 9b1abf8 = clang-format pass, 5200851 = STR zstd, 184dd23 = GitHub CI |
+| `json_encoder_cpp/` | main | (MIT relicense on top of 184dd23) | the user's pre-existing lilim repo. `feat/encoder` was fast-forward merged into `main` on 2026-12-25 (the branch still points at 81f957d). 81f957d = sparse spill, 9b1abf8 = clang-format pass, 5200851 = STR zstd, 184dd23 = GitHub CI |
 | `orchestrator_py/` | main | 0bd3b90 | phase-aware soak report, spill reader, LRU blob cache, dashboard rows/s, DICT null fix, release prep |
 
 Session 3's work (§6a) is committed but **not deployed**: soak 3 is still running the old binaries.
@@ -171,8 +171,9 @@ Fixes made while it ran, all tested (go test, Catch2, pytest 19/19 incl. compat 
    2.25× smaller than before, total **0.38×** the raw JSON, and a full read is 4.6× faster.
 
 **Release decisions (user, 2026-12-25):** GitHub, **private** repos. **MIT** license. Segment compaction is a
-**known limitation**. Text compression went in (item 7). `json_encoder_cpp` is still **Apache-2.0** (its lilim
-`license`), and the user has to decide whether to relicense it to MIT (`lilim.toml` `license` + LICENSE).
+**known limitation**. Text compression went in (item 7). `json_encoder_cpp` was **relicensed Apache-2.0 → MIT** (user's call).
+The user approved **creating the private GitHub repos and pushing once the validation soak (checklist step 2) passes**.
+`gh` is authenticated as Once-1296.
 
 **Release prep done:** MIT LICENSE files (superproject, fetcher, orchestrator), READMEs for both, a new superproject
 README (the original brainstorm moved verbatim to `docs/ORIGINAL_IDEA.md`), and `CHANGELOG.md` (v0.1.0, unreleased).
@@ -233,7 +234,7 @@ non-release binary with `POLYGLOT_CPP_CLI=<path> uv run pytest`.
 1. Soak 3 report (after 21:28 on 2026-12-25). Check the encoder's live-phase RSS slope (713 MB early on).
 2. Deploy (§6a), then run a ≥ 2 h validation soak on the new binaries. Check segment sizes, mixed old/new segments,
    UI RSS (LRU cache), and `max_replay` after a restart. Recalibrate the retention caps: 2 GB of Jetstream now holds ~8 h or more.
-3. User: create the 4 **private** GitHub repos and authenticate `gh`. Then `git remote add`, `git submodule set-url`
+3. Create the 4 **private** GitHub repos (approved, `gh` already authenticated). Then `git remote add`, `git submodule set-url`
    ×3, push all, and watch CI go green. Then do a fresh-clone test: `git clone --recurse-submodules` + `make build && make test`.
 4. Delete `feat/encoder`. Tag `v0.1.0` in all four repos and date the CHANGELOG.
 
