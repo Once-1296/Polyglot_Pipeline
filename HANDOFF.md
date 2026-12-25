@@ -27,7 +27,7 @@ The user wanted each part as its own repo. `Polyglot_Pipeline/` is the superproj
 |---|---|---|---|
 | `.` (superproject) | main | (this commit) | `pipeline.toml`, `contracts/`, `Makefile`, `README.md`, this file |
 | `fetcher_go/` | main | 66381d8 | Jetstream `max_replay` + backoff fix, release prep |
-| `json_encoder_cpp/` | main | e10c70c | the user's pre-existing lilim repo. `feat/encoder` was fast-forward merged into `main` on 2026-12-25 (the branch still points at 81f957d). 81f957d = sparse spill, 9b1abf8 = clang-format pass, 5200851 = STR zstd, 184dd23 = GitHub CI |
+| `json_encoder_cpp/` | main | 2a96759 | the user's pre-existing lilim repo. `feat/encoder` was fast-forward merged into `main` on 2026-12-25 (the branch was deleted after the merge). 81f957d = sparse spill, 9b1abf8 = clang-format pass, 5200851 = STR zstd, 184dd23 = GitHub CI |
 | `orchestrator_py/` | main | 583ddc9 | phase-aware soak report, spill reader, LRU blob cache, dashboard rows/s, DICT null fix, release prep |
 
 Session 3's work (§6a) is committed but **not deployed**: soak 3 is still running the old binaries.
@@ -250,9 +250,18 @@ non-release binary with `POLYGLOT_CPP_CLI=<path> uv run pytest`.
 1. ~~Soak 3 report~~: PASS (above).
 2. ~~Deploy~~ (done 21:30), then a ≥ 2 h validation soak (running) on the new binaries. Check segment sizes, mixed old/new segments,
    UI RSS (LRU cache), and `max_replay` after a restart. Recalibrate the retention caps: 2 GB of Jetstream now holds ~8 h or more.
-3. Create the 4 **private** GitHub repos (approved, `gh` already authenticated). Then `git remote add`, `git submodule set-url`
+**Validation soak: PASS** (21:30–23:30, new binaries): output 0.36× raw, freshness p95 5.6/6.2 s, 0 restarts.
+The encoder's RSS slope was 48.9 MB/h (just under the 50 threshold), so it was investigated. **No leak:** valgrind showed 0 bytes
+in use at exit for both the generic (live sample) and GH hybrid (20k-event corpus slice) paths, and a watch-mode
+repeat workload (150 rounds, 3,450 chunks, retention on) held RSS flat at 52–66 MB. The live steps coincide with GH
+Archive's hourly batch at :15 (glibc high-water mark). Optional fix: `malloc_trim(0)` after a GH chunk.
+**Released 2026-12-25 ~23:50:** repos created and pushed, CI green, fresh clone `make build && make test` green,
+`feat/encoder` deleted, `v0.1.0` tagged in all four. Gotcha: CI's clang-format (Ubuntu 24.04) and the local one (23)
+disagree on `T x{};`. Write `T x = {};` (the only such spot was the CLI's `sigaction`).
+
+3. ~~Create the 4 **private** GitHub repos~~ (done) (approved, `gh` already authenticated). Then `git remote add`, `git submodule set-url`
    ×3, push all, and watch CI go green. Then do a fresh-clone test: `git clone --recurse-submodules` + `make build && make test`.
-4. Delete `feat/encoder`. Tag `v0.1.0` in all four repos and date the CHANGELOG.
+4. ~~Delete `feat/encoder`, tag `v0.1.0`, date the CHANGELOG~~ (done)
 
 ### Earlier suggestions
 

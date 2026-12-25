@@ -2,7 +2,7 @@
 
 All four repos (this superproject and its three submodules) are versioned together.
 
-## v0.1.0 (unreleased)
+## v0.1.0 (2026-12-25)
 
 First release: an end-to-end Go → C++ → Python pipeline over GH Archive, Bluesky Jetstream,
 Wikimedia EventStreams and USGS.
@@ -30,5 +30,13 @@ Wikimedia EventStreams and USGS.
   report separates cursor catch-up from live operation.
 - CI: GitHub Actions for each repo (C++ via lilim: GCC + Clang, clang-format, clang-tidy).
 
+### Validation
+- 6 h live soak (old format) and 2 h validation soak (this release): PASS. 0 restarts, failures or bad lines;
+  stream freshness p95 ≈ 6 s; retention holds caps. valgrind reports no leaks in either encoder path, and stream
+  encoding holds a flat RSS over 3,450 repeated chunks.
+- Dashboard data panel capped at the newest ~50k rows. Viewing a 2 GB source used to OOM the process.
+
 ### Known limitations
+- The encoder's RSS steps up after GH Archive hourly batches (glibc high-water mark, ~30 MB/h early on, bounded
+  by the largest hour). A `malloc_trim` after GH chunks could return it.
 - Linux only. No segment compaction. Bad input is handled differently by the C++ encoder (skips lines) and the Python one (quarantines the chunk).
