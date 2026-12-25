@@ -33,7 +33,7 @@ Known limitations for v0.1.0:
 * **Bad input is handled differently:** the C++ encoder skips malformed lines, while the Python reference quarantines the whole chunk.
 * GH Archive volume dropped 15–40× in late 2025, so heavy benchmarks use the 2025-06-04 corpus.
 
-**Docs:** a MkDocs site in `docs/` covers how each part works, how they fit together, results, uses and
+**Docs: <https://once-1296.github.io/Polyglot_Pipeline/>.** The MkDocs site in `docs/` covers how each part works, how they fit together, results, uses and
 improvements. Build it with `make docs` (output in `site/`), or preview it with `uvx --with mkdocs-material mkdocs serve`.
 A resume-ready summary is in [RESUME.md](RESUME.md). The project began as [this brainstorm](docs/ORIGINAL_IDEA.md).
 
@@ -90,7 +90,7 @@ git submodule status                                  # which commit each part i
 git add json_encoder_cpp && git commit -m "bump json_encoder_cpp"
 ```
 
-The submodules point at the private GitHub repos `Once-1296/{fetcher_go,json_encoder_cpp,orchestrator_py}`.
+The submodules point at the public GitHub repos `Once-1296/{fetcher_go,json_encoder_cpp,orchestrator_py}`.
 A contract change (FORMAT.md) usually touches several parts, so commit
 inside each one first, then commit the new pins together with the contract change here.
 

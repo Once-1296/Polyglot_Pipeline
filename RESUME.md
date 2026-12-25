@@ -1,5 +1,7 @@
 # Polyglot Pipeline: resume description
 
+Links: [code](https://github.com/Once-1296/Polyglot_Pipeline) · [docs](https://once-1296.github.io/Polyglot_Pipeline/)
+
 ## One line
 
 **Polyglot Pipeline:** a Go → C++ → Python data pipeline that ingests GitHub, Bluesky, Wikipedia and USGS

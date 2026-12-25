@@ -32,7 +32,7 @@ The user wanted each part as its own repo. `Polyglot_Pipeline/` is the superproj
 
 Session 3's work (§6a) is committed but **not deployed**: soak 3 is still running the old binaries.
 
-- **Remotes (2026-12-25): private GitHub repos** `Once-1296/Polyglot_Pipeline` (superproject) and
+- **Remotes: public GitHub repos** (created private 2026-12-25, made public by the user 2026-12-26) `Once-1296/Polyglot_Pipeline` (superproject) and
   `Once-1296/{fetcher_go,json_encoder_cpp,orchestrator_py}`. `.gitmodules` points at them over HTTPS. `gh` is authenticated.
   Clone with `git clone --recurse-submodules https://github.com/Once-1296/Polyglot_Pipeline.git`.
 - Submodule `.git` dirs are **not** absorbed (each keeps its own `.git`), on purpose.
@@ -183,7 +183,7 @@ Fixes made while it ran, all tested (go test, Catch2, pytest 19/19 incl. compat 
    forever, which a long-lived dashboard would have grown without bound. Live sample: Jetstream 4.8× and Wikimedia
    2.25× smaller than before, total **0.38×** the raw JSON, and a full read is 4.6× faster.
 
-**Release decisions (user, 2026-12-25):** GitHub, **private** repos. **MIT** license. Segment compaction is a
+**Release decisions (user, 2026-12-25):** GitHub repos (private at first, **public since 2026-12-26**). **MIT** license. Segment compaction is a
 **known limitation**. Text compression went in (item 7). `json_encoder_cpp` was **relicensed Apache-2.0 → MIT** (user's call).
 The user approved **creating the private GitHub repos and pushing once the validation soak (checklist step 2) passes**.
 `gh` is authenticated as Once-1296.
@@ -280,9 +280,13 @@ disagree on `T x{};`. Write `T x = {};` (the only such spot was the CLI's `sigac
 5. **Upload:** possibly a Streamlit "upload/explore a corpus day" flow, or more GH queries
    (time-to-merge would need more hot fields in the hybrid layout).
 
+**Docs site:** <https://once-1296.github.io/Polyglot_Pipeline/>, deployed by `.github/workflows/docs.yml` (GitHub Pages,
+build type "workflow") on every push to `docs/**` or `mkdocs.yml`. Build it locally with `make docs`. The screenshots in `docs/img/`
+were taken from the live dashboard with Playwright and the system Chromium (`uv run --with playwright`).
+
 ## 10. Memory
 
 There are persistent notes for future sessions in
-`~/.claude/projects/-home-archuserbtw-boot-dev-folder-Polyglot-Pipeline/memory/`
+the Claude Code project-memory folder for this repo (`~/.claude/projects/<repo-path>/memory/`)
 (index: `MEMORY.md`): pipeline decisions, machine limits, the soak, and the repo layout.
 `soak-2026-12-24.md` there is now superseded by §6 above.

@@ -1,4 +1,5 @@
 site_name: Polyglot Pipeline
+site_url: https://once-1296.github.io/Polyglot_Pipeline/
 site_description: A Go → C++ → Python data pipeline over GH Archive, Bluesky Jetstream, Wikimedia and USGS
 repo_url: https://github.com/Once-1296/Polyglot_Pipeline
 repo_name: Once-1296/Polyglot_Pipeline
