@@ -28,7 +28,7 @@ The user wanted each part as its own repo. `Polyglot_Pipeline/` is the superproj
 | `.` (superproject) | main | (this commit) | `pipeline.toml`, `contracts/`, `Makefile`, `README.md`, this file |
 | `fetcher_go/` | main | 66381d8 | Jetstream `max_replay` + backoff fix, release prep |
 | `json_encoder_cpp/` | main | (MIT relicense on top of 184dd23) | the user's pre-existing lilim repo. `feat/encoder` was fast-forward merged into `main` on 2026-12-25 (the branch still points at 81f957d). 81f957d = sparse spill, 9b1abf8 = clang-format pass, 5200851 = STR zstd, 184dd23 = GitHub CI |
-| `orchestrator_py/` | main | 0bd3b90 | phase-aware soak report, spill reader, LRU blob cache, dashboard rows/s, DICT null fix, release prep |
+| `orchestrator_py/` | main | eed3781 | phase-aware soak report, spill reader, LRU blob cache, dashboard rows/s, DICT null fix, release prep |
 
 Session 3's work (§6a) is committed but **not deployed**: soak 3 is still running the old binaries.
 
@@ -134,6 +134,19 @@ The network delivers ~80 MB/s of raw JSON, so the encoder is ~15× faster than n
 
 ## 6a. Session 3 (2026-12-25 afternoon): soak 3 + fixes
 
+**Soak 3 result: PASS** (5.99 h, 720 samples, old binaries). Encoder live-phase RSS slope **+1.8 MB/h**: it sat at
+712–736 MB after the catch-up, with one 19 MB step at 16:48. **No leak.** Fetcher stayed at 23–32 MB and the UI at 66 MB.
+There were 0 restarts, 0 failures and 0 bad lines; the backlog maxed at 1, and free disk never dropped below 69 GB.
+Freshness p50/p95: Jetstream 3.0/6.1 s, Wikimedia 2.6/6.2 s. Catch-up episodes:
+start-up (Jetstream 1.3 h behind, ~3 min, 4 reconnects) and a **~2 min local network outage at 19:15**
+(`no data for 1m0s`, then DNS i/o timeouts). That outage is the 104–134 s freshness max. Both streams self-recovered.
+Wikimedia's server resets the stream every ~15 min (`CANCEL received from peer`), and it reconnects in 1 s.
+The report now splits catch-up into **episodes**. It used to read "229 min" by spanning first to last sample.
+
+**Deployed 21:30.** `make build && make test` was green (compat test against the release encoder). A **2 h validation soak** is
+running 21:30 → ~23:30 in `data/run/soak-1798214444.jsonl`, with `systemd-inhibit` until ~23:45. The new fetcher loaded
+`max_replay`.
+
 **Soak 3 (6 h) is running:** 15:28 → ~21:28 IST, samples in `data/run/soak-1798192706.jsonl`. It runs on the
 **old** binaries (the fixes below aren't deployed yet). The pipeline, soak and `systemd-inhibit` (until ~21:43) were all
 started with `setsid nohup`, so they survive the Claude session. At its end, run
@@ -231,8 +244,8 @@ non-release binary with `POLYGLOT_CPP_CLI=<path> uv run pytest`.
 
 ## 9. Release checklist (v0.1.0) and next steps
 
-1. Soak 3 report (after 21:28 on 2026-12-25). Check the encoder's live-phase RSS slope (713 MB early on).
-2. Deploy (§6a), then run a ≥ 2 h validation soak on the new binaries. Check segment sizes, mixed old/new segments,
+1. ~~Soak 3 report~~: PASS (above).
+2. ~~Deploy~~ (done 21:30), then a ≥ 2 h validation soak (running) on the new binaries. Check segment sizes, mixed old/new segments,
    UI RSS (LRU cache), and `max_replay` after a restart. Recalibrate the retention caps: 2 GB of Jetstream now holds ~8 h or more.
 3. Create the 4 **private** GitHub repos (approved, `gh` already authenticated). Then `git remote add`, `git submodule set-url`
    ×3, push all, and watch CI go green. Then do a fresh-clone test: `git clone --recurse-submodules` + `make build && make test`.
