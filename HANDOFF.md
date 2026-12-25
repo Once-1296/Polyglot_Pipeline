@@ -32,9 +32,9 @@ The user wanted each part as its own repo. `Polyglot_Pipeline/` is the superproj
 
 Session 3's work (§6a) is committed but **not deployed**: soak 3 is still running the old binaries.
 
-- **No remotes exist anywhere.** The submodule URLs are `./<dir>`. When remotes exist, run
-  `git submodule set-url <part> <url>`. Local clones need
-  `git -c protocol.file.allow=always clone --recurse-submodules`.
+- **Remotes (2026-12-25): private GitHub repos** `Once-1296/Polyglot_Pipeline` (superproject) and
+  `Once-1296/{fetcher_go,json_encoder_cpp,orchestrator_py}`. `.gitmodules` points at them over HTTPS. `gh` is authenticated.
+  Clone with `git clone --recurse-submodules https://github.com/Once-1296/Polyglot_Pipeline.git`.
 - Submodule `.git` dirs are **not** absorbed (each keeps its own `.git`), on purpose.
 - Workflow: commit inside the part, then `git add <part>` and commit in the superproject.
 - Commits so far used these trailers: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`

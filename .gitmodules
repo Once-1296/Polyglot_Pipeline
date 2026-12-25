@@ -1,9 +1,9 @@
 [submodule "fetcher_go"]
 	path = fetcher_go
-	url = ./fetcher_go
+	url = https://github.com/Once-1296/fetcher_go.git
 [submodule "json_encoder_cpp"]
 	path = json_encoder_cpp
-	url = ./json_encoder_cpp
+	url = https://github.com/Once-1296/json_encoder_cpp.git
 [submodule "orchestrator_py"]
 	path = orchestrator_py
-	url = ./orchestrator_py
+	url = https://github.com/Once-1296/orchestrator_py.git

@@ -82,15 +82,14 @@ This is a superproject. Each part is its own git repo, pinned here as a submodul
 The superproject itself owns the cross-cutting pieces: `pipeline.toml`, `contracts/FORMAT.md`, `Makefile`.
 
 ```sh
-git clone --recurse-submodules <superproject-url>     # or: git submodule update --init
+git clone --recurse-submodules https://github.com/Once-1296/Polyglot_Pipeline.git
 git submodule status                                  # which commit each part is pinned at
 # after committing inside a part, record its new commit here:
 git add json_encoder_cpp && git commit -m "bump json_encoder_cpp"
 ```
 
-The submodule URLs are `./<dir>` for now, because no remotes exist yet. Once each part has a
-remote, point the superproject at it: `git submodule set-url fetcher_go <url>`, and the same
-for the other two. A contract change (FORMAT.md) usually touches several parts, so commit
+The submodules point at the private GitHub repos `Once-1296/{fetcher_go,json_encoder_cpp,orchestrator_py}`.
+A contract change (FORMAT.md) usually touches several parts, so commit
 inside each one first, then commit the new pins together with the contract change here.
 
 ## License
