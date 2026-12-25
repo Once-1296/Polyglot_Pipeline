@@ -27,8 +27,8 @@ The user wanted each part as its own repo. `Polyglot_Pipeline/` is the superproj
 |---|---|---|---|
 | `.` (superproject) | main | (this commit) | `pipeline.toml`, `contracts/`, `Makefile`, `README.md`, this file |
 | `fetcher_go/` | main | 66381d8 | Jetstream `max_replay` + backoff fix, release prep |
-| `json_encoder_cpp/` | main | (MIT relicense on top of 184dd23) | the user's pre-existing lilim repo. `feat/encoder` was fast-forward merged into `main` on 2026-12-25 (the branch still points at 81f957d). 81f957d = sparse spill, 9b1abf8 = clang-format pass, 5200851 = STR zstd, 184dd23 = GitHub CI |
-| `orchestrator_py/` | main | eed3781 | phase-aware soak report, spill reader, LRU blob cache, dashboard rows/s, DICT null fix, release prep |
+| `json_encoder_cpp/` | main | e10c70c | the user's pre-existing lilim repo. `feat/encoder` was fast-forward merged into `main` on 2026-12-25 (the branch still points at 81f957d). 81f957d = sparse spill, 9b1abf8 = clang-format pass, 5200851 = STR zstd, 184dd23 = GitHub CI |
+| `orchestrator_py/` | main | 583ddc9 | phase-aware soak report, spill reader, LRU blob cache, dashboard rows/s, DICT null fix, release prep |
 
 Session 3's work (§6a) is committed but **not deployed**: soak 3 is still running the old binaries.
 
@@ -232,6 +232,9 @@ non-release binary with `POLYGLOT_CPP_CLI=<path> uv run pytest`.
 15. **lilim rewrites the deleted scaffold `src/json_encoder_cpp.cpp`** (the hello-world `greet`) every time it
     regenerates files (`add`, `remove`, `sync`). It isn't compiled (CMakeLists lists sources explicitly). Delete it
     before committing.
+16. **Never materialize a whole window in the dashboard.** Its default window is "all". 2 GB of Jetstream
+    segments as pandas reached 27 GB and was OOM-killed (fixed: `PREVIEW_ROWS` in `app.py`). Run
+    headless UI checks under `systemd-run --user --scope -p MemoryMax=4G` so a mistake can't take down the soak.
 
 ## 8. Data on disk (`data/`, ignored by git)
 
