@@ -1,21 +1,39 @@
-Combining Go, C++, and Python into a single multi-process pipeline is an exceptional architectural exercise. Each language plays to its absolute strengths: Go excels at concurrent network I/O and asynchronous polling; C++ dominates at high-throughput CPU-bound parsing, memory layout optimization, and compression; and Python (Streamlit) provides rapid UI prototyping, data manipulation, and process orchestration.Here is a breakdown of ideal data sources, how to establish the inter-process pipeline, and a structured implementation roadmap.Part 1: Three Great Data Ideas for This PipelineTo test Go's concurrency, C++'s zero-copy compression/key-packing, and Python's visualization, you need datasets that arrive as continuous or periodic JSON streams, feature nested hierarchical keys, and are large enough to benefit from custom binary layouts.GH Archive (GitHub Event Stream)What it is: Hourly JSON-lines streams of every public event on GitHub (pushes, issues, pull requests, stars, forks).Why it fits: The JSON payloads are deeply nested and vary by event type. Go can concurrently fetch hourly archives; C++ can parse, flatten nested keys using variadic templates, and pack them into a compressed columnar binary format; Streamlit can display live developer activity trends, repository leaderboards, and deep-dive search views.Global Flight & Airspace Telemetry (OpenSky Network / Public ADS-B APIs)What it is: Periodic polling endpoints providing live aircraft positions, callsigns, altitudes, velocities, and flight states worldwide.Why it fits: High-frequency, high-volume JSON payloads. C++ can perform lightning-fast spatial indexing and bit-packing, while Python can render interactive flight maps and filtering dashboards in Streamlit via deck.gl or map plugins.Global Seismic & Natural Hazard Grid (USGS Earthquake & NOAA Weather Feeds)What it is: Real-time GeoJSON feeds tracking global earthquakes, volcanic activity, and severe weather warnings updated every minute.Why it fits: Combines timestamped numerical data, geographic coordinates, and rich nested metadata strings. It tests C++ string-pooling and range-query performance, while Python gives you rich geospatial charts and severity filtering.Part 2: How to Combine Them (The Polyglot Pipeline)Bridging Go, C++, and Python without getting bogged down in complex network sockets or IPC overhead is best achieved using a Filesystem-Backed Buffer with Memory-Mapped Views (mmap):[Web APIs] 
-    │ (Go: Concurrent HTTP Polling via Goroutines)
-    ▼
-[Raw JSON Staging / IPC Queue (.jsonl / chunks)]
-    │ 
-    ▼
-[C++ Ingestion & Packing Worker] 
-    (Parses JSON, applies variadic key flattening, compresses, writes custom binary file)
-    │
-    ▼
-[Memory-Mapped Binary File (.bin)]
-    │
-    ▼
-[Python Orchestrator & Streamlit UI] 
-    (Manages subprocesses, mmaps the binary file for zero-copy read-only views, renders UI)
-Key Integration Mechanics:Python as the Supervisor: Python starts the Go binary and C++ binary as background subprocess.Popen processes. It can pass configuration flags or IPC pipe handles, monitor their health, and gracefully terminate them on shutdown.The Data Contract (Go $\rightarrow$ C++): Go writes fetched JSON responses into a staging directory as compressed files or a local message queue (or streams them via stdout/named pipes).The Storage Contract (C++ $\rightarrow$ Python): C++ parses the JSON, flattens hierarchical keys using variadic templates, and serializes records into a contiguous binary format with a fixed-size header and an offset lookup table. Python uses mmap (memory mapping) to read this binary file instantly without deserializing the entire dataset into heap memory.Part 3: Step-by-Step Implementation RoadmapPhase 1: Architectural Definition & Schema DesignTask: Define the core data schema. Decide whether you are storing events as row-oriented structs or column-oriented arrays.C++ Design: Plan how your variadic key packer will work. For example, a template function like pack_nested_keys(buffer, key1, key2, nested_obj...) that hashes or flattens JSON paths (e.g., /actor/id) into fixed-width binary offsets for $O(1)$ lookup.Phase 2: The Go Fetcher WorkerTask: Build a standalone CLI tool in Go.Details: Use net/http with custom transport settings, worker pools (chan channels + goroutines) to poll web APIs concurrently, implement rate-limiting and exponential backoff, and dump raw JSON payloads to disk or pipe them forward.Phase 3: The C++ Ingestion & Compression CoreTask: Build a high-performance C++20 parsing engine.Details: Use a fast JSON library (like simdjson or nlohmann/json). Write multithreaded worker threads (std::jthread / std::async) to ingest raw JSON files, apply your variadic key-packing logic, compress payload blocks (e.g., using Zstandard or LZ4), and output a contiguous binary file format equipped with zero-copy std::string_view wrappers.Phase 4: Python Orchestrator & Streamlit DashboardTask: Build the Python control center (main.py).Details:Use subprocess to spawn and monitor the Go and C++ executables.Build a Streamlit interface with sidebar controls (filters, date/time ranges, search inputs).Load and query the C++ generated binary file using Python's mmap module and numpy / pandas zero-copy buffers for instant filtering and rendering.Phase 5: Integration Testing & BenchmarkingTask: Run the full pipeline end-to-end. Measure ingestion latency in Go, parsing/compression throughput in C++, and UI responsiveness in Python.
+# Polyglot Pipeline
 
----
+A three-process data pipeline. Each process is written in the language that suits its job:
+
+```
+web APIs / streams ──Go fetcher──▶ staging/*.jsonl[.gz] ──C++ encoder──▶ segments/*.bin ──Python──▶ Streamlit
+                     concurrent I/O              simdjson, zstd, columnar             mmap, zero-copy
+```
+
+* **Go** (`fetcher_go`) fetches GH Archive hours, the Bluesky Jetstream firehose, Wikimedia
+  EventStreams and USGS feeds concurrently. It handles rate limits, backoff, resumable cursors and a disk guard.
+* **C++** (`json_encoder_cpp`) parses staged chunks with simdjson. It writes immutable columnar
+  segments, dedupes stream replays and enforces per-source retention.
+* **Python** (`orchestrator_py`) supervises both, reads segments zero-copy via `mmap` + numpy,
+  serves the dashboard, and runs benchmarks and soak tests.
+* The processes share **files, not sockets**. The contract is [`contracts/FORMAT.md`](contracts/FORMAT.md).
+
+## Results
+
+| | |
+|---|---|
+| C++ encoder, frozen GH Archive day (15 GB raw JSON, 3.6M events) | **1.17 GB/s** at 4 threads (1.77 GB/s at 8): ~15× the link's ~80 MB/s of raw JSON |
+| GH Archive hybrid layout | segments **8.8× smaller** than the raw JSON |
+| Live streams (generic layout, sparse spill + zstd text) | segments **0.38×** the raw JSON (they were 3.8×) |
+| Python reference encoder | 10.9 MB/s: the baseline the C++ encoder replaces |
+| Live freshness, receipt → queryable segment | p95 ≈ 6 s (the 5 s chunk rotation dominates) |
+| 2 h live soak | 0 restarts, failures or bad lines. Retention holds caps, and memory is flat once live |
+
+Known limitations for v0.1.0:
+
+* **Linux only:** POSIX `mmap`/signals, and `-march=native` by default.
+* **No segment compaction.** Each 5 s stream rotation becomes its own small segment (Wikimedia keeps ~1,700).
+* **Bad input is handled differently:** the C++ encoder skips malformed lines, while the Python reference quarantines the whole chunk.
+* GH Archive volume dropped 15–40× in late 2025, so heavy benchmarks use the 2025-06-04 corpus.
+
+The project began as [this brainstorm](docs/ORIGINAL_IDEA.md).
 
 ## Repo layout & quickstart
 
@@ -25,7 +43,7 @@ contracts/FORMAT.md    staging (.jsonl[.gz]) + segment (.bin) formats, encoder C
 fetcher_go/            Go fetcher (stdlib only): worker pool, rate limits, backoff, ETag,
                        disk guard, wire-byte metrics, SSE + hand-rolled WebSocket streams
 json_encoder_cpp/      C++ encoder (lilim/Conan): simdjson + libdeflate + zstd; GH hybrid layout,
-                       generic flatten identical to pyencoder, stream dedupe, retention
+                       generic flatten + sparse spill identical to pyencoder, stream dedupe, retention
 orchestrator_py/       supervisor, mmap segment reader, Python reference encoder, Streamlit app
 ```
 
@@ -74,3 +92,9 @@ The submodule URLs are `./<dir>` for now, because no remotes exist yet. Once eac
 remote, point the superproject at it: `git submodule set-url fetcher_go <url>`, and the same
 for the other two. A contract change (FORMAT.md) usually touches several parts, so commit
 inside each one first, then commit the new pins together with the contract change here.
+
+## License
+
+The superproject, `fetcher_go` and `orchestrator_py` are MIT-licensed. `json_encoder_cpp` is
+currently Apache-2.0 (see its `LICENSE`). Third-party C++ dependencies: simdjson (Apache-2.0),
+zstd (BSD), libdeflate (MIT), Catch2 (BSL-1.0, tests only).

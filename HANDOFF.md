@@ -26,9 +26,9 @@ The user wanted each part as its own repo. `Polyglot_Pipeline/` is the superproj
 | path | branch | head | notes |
 |---|---|---|---|
 | `.` (superproject) | main | (this commit) | `pipeline.toml`, `contracts/`, `Makefile`, `README.md`, this file |
-| `fetcher_go/` | main | f7dcd80 | Jetstream `max_replay` + backoff fix |
-| `json_encoder_cpp/` | main | 81f957d | the user's pre-existing lilim repo. `feat/encoder` was fast-forward merged into `main` on 2026-12-25 (the branch still exists at the same commit). 61afef1 = lilim deps, 97fd003 = encoder, 81f957d = sparse spill |
-| `orchestrator_py/` | main | 0d177df | phase-aware soak report, spill reader, dashboard rows/s, DICT null fix |
+| `fetcher_go/` | main | 66381d8 | Jetstream `max_replay` + backoff fix, release prep |
+| `json_encoder_cpp/` | main | 184dd23 | the user's pre-existing lilim repo. `feat/encoder` was fast-forward merged into `main` on 2026-12-25 (the branch still points at 81f957d). 81f957d = sparse spill, 9b1abf8 = clang-format pass, 5200851 = STR zstd, 184dd23 = GitHub CI |
+| `orchestrator_py/` | main | 0bd3b90 | phase-aware soak report, spill reader, LRU blob cache, dashboard rows/s, DICT null fix, release prep |
 
 Session 3's work (§6a) is committed but **not deployed**: soak 3 is still running the old binaries.
 
@@ -165,6 +165,20 @@ Fixes made while it ran, all tested (go test, Catch2, pytest 19/19 incl. compat 
    3.8× to **0.64× the raw JSON**, at the same speed. `Segment.to_pandas(columns=[…])` rebuilds spilled columns.
    All-null columns are no longer stored.
 
+7. **zstd for generic STR columns with ≥ 4 KiB of text** (C++ `kZstdMinBytes`), plus a byte-bounded LRU for
+   decompressed blobs in the reader (`binfile.BLOB_CACHE`, 256 MiB). The old per-segment cache kept every blob
+   forever, which a long-lived dashboard would have grown without bound. Live sample: Jetstream 4.8× and Wikimedia
+   2.25× smaller than before, total **0.38×** the raw JSON, and a full read is 4.6× faster.
+
+**Release decisions (user, 2026-12-25):** GitHub, **private** repos. **MIT** license. Segment compaction is a
+**known limitation**. Text compression went in (item 7). `json_encoder_cpp` is still **Apache-2.0** (its lilim
+`license`), and the user has to decide whether to relicense it to MIT (`lilim.toml` `license` + LICENSE).
+
+**Release prep done:** MIT LICENSE files (superproject, fetcher, orchestrator), READMEs for both, a new superproject
+README (the original brainstorm moved verbatim to `docs/ORIGINAL_IDEA.md`), and `CHANGELOG.md` (v0.1.0, unreleased).
+Version 0.1.0 is aligned across the repos. GitHub Actions: Go (gofmt/vet/test -race/build) and Python (uv + pytest).
+C++ via `lilim add ci github`, with `windows-msvc` dropped (POSIX code) and a clang-format pass so the format gate passes.
+
 **To deploy:** stop the pipeline (SIGINT the supervisor PID from `status.json`), then `make build && make test`
 (this rebuilds the release encoder and fetcher), then `make run`. The C++ was tested from `json_encoder_cpp/build/spill`
 (a separate build dir, so the running binary wasn't replaced). Delete it after deploying. Run the compat test against a
@@ -201,6 +215,9 @@ non-release binary with `POLYGLOT_CPP_CLI=<path> uv run pytest`.
     out of `polyglot/*` modules that the running UI has already imported.
 14. **Both streams resume from a saved cursor,** so the first minutes after any downtime are a replay at link speed.
     Freshness (measured from receipt) can't see that: check `upstream_lag_s`.
+15. **lilim rewrites the deleted scaffold `src/json_encoder_cpp.cpp`** (the hello-world `greet`) every time it
+    regenerates files (`add`, `remove`, `sync`). It isn't compiled (CMakeLists lists sources explicitly). Delete it
+    before committing.
 
 ## 8. Data on disk (`data/`, ignored by git)
 
@@ -211,7 +228,16 @@ non-release binary with `POLYGLOT_CPP_CLI=<path> uv run pytest`.
 - `segments/`, `staging/`, `run/`: live pipeline state. `run/` holds the logs, `status.json` and the soak files.
 - Total ~5.4 GB of the 20 GB budget.
 
-## 9. Suggested next steps
+## 9. Release checklist (v0.1.0) and next steps
+
+1. Soak 3 report (after 21:28 on 2026-12-25). Check the encoder's live-phase RSS slope (713 MB early on).
+2. Deploy (§6a), then run a ≥ 2 h validation soak on the new binaries. Check segment sizes, mixed old/new segments,
+   UI RSS (LRU cache), and `max_replay` after a restart. Recalibrate the retention caps: 2 GB of Jetstream now holds ~8 h or more.
+3. User: create the 4 **private** GitHub repos and authenticate `gh`. Then `git remote add`, `git submodule set-url`
+   ×3, push all, and watch CI go green. Then do a fresh-clone test: `git clone --recurse-submodules` + `make build && make test`.
+4. Delete `feat/encoder`. Tag `v0.1.0` in all four repos and date the CHANGELOG.
+
+### Earlier suggestions
 
 1. **Run a full soak** (≥ 2 h, ideally overnight): `make run`, then `polyglot soak --duration 8h`.
    Confirm that retention triggers (Jetstream hits 2 GB in ~1.3 h), that RSS stays flat, and that GH

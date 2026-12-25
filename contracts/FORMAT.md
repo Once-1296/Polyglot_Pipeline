@@ -178,9 +178,16 @@ apply this rule per segment:
   spilled). All-null columns therefore no longer appear at all.
 * A payload with its own top-level `_extra` field disables the spill for that segment.
 * C++ writes `_extra` with `encoding = zstd`, and Python's reference writer writes it raw.
+* C++ also zstd-compresses every other generic **STR** column holding ≥ 4 KiB of text
+  (smaller ones stay raw and zero-copy). DICT pools stay raw (~1% of a segment). Encoding
+  choices never change decoded values, so Python's raw output still matches C++ value for value.
+* Readers decompress a zstd blob on first access and keep it in a byte-bounded LRU
+  (`binfile.BLOB_CACHE`, 256 MiB). A long-lived reader like the dashboard must not keep
+  every segment's decompressed text forever.
 
-Result on a live sample: Jetstream segments shrank 6.4× and the total went from 3.8× to
-**0.64×** the raw JSON. Encode speed was unchanged. A field can be typed in one segment
+Result on live samples: spill alone shrank Jetstream segments 6.4× (3.8× → 0.64× the raw JSON).
+With text compression, Jetstream is 4.8× and Wikimedia 2.25× smaller than before, and the total
+is **0.38×** the raw JSON. Encode speed was unchanged, and a full read is 4.6× faster (fewer columns). A field can be typed in one segment
 and spilled in another. `Segment.to_pandas(columns=[…])` rebuilds a requested column
 from `_extra` when it isn't stored.
 
