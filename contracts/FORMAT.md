@@ -69,7 +69,8 @@ encoder --staging DIR --segments DIR [--watch] [--retention-gb GB] [--retention 
   started stay in staging.
 * After each chunk, delete that source's **oldest** segments until the source fits its budget.
 * `--profile auto` (C++ default) picks the GH Archive hybrid layout when a chunk's first
-  payload looks like a GH event. `generic` forces the full flatten, the same output as Python.
+  payload looks like a GH event. `generic` forces the generic flatten (with sparse spill),
+  the same output as Python.
 * Bad input: C++ skips malformed lines and counts them in `bad_lines`. A chunk with no
   good lines, or one that can't be decoded, is renamed `*.bad`. (Python quarantines
   the whole chunk on any bad line.)
@@ -158,6 +159,30 @@ Flattened JSON paths joined with `.`. Numeric lists of ≤ 4 items are exploded 
 
 Every encoder emits `_src` (DICT), `_key` (the envelope key) and `_fetched_at`
 (TS_NS, which is the header's time column).
+
+### Generic layout: sparse spill into `_extra`
+
+Full flattening stores every column at full width, so a field that appears in a few rows
+still costs 4–8 bytes per row in every row. Jetstream segments held ~150 columns, 127 of them
+in < 5% of rows, and came out **3.8–4.5× larger than the raw JSON**. Both encoders therefore
+apply this rule per segment:
+
+* A column that is non-null in **fewer than 1/20 of the segment's rows**
+  (`present * 20 < row_count`) is not stored, except the standard `_src`, `_key` and `_fetched_at`.
+* Instead, each row's non-null spilled values go into one **`_extra`** column (STR, last
+  column) as a JSON object keyed by column name, in column order. A row with none is null.
+  Values are spelled like `json.dumps(v, separators=(",", ":"), ensure_ascii=False)`:
+  floats as Python `repr`, integers beyond i64 as plain numbers, and lists as the JSON-text
+  strings flattening already produced. C++ and Python output is byte-identical (tested).
+* `_extra` is omitted when every row is null (for example, when only all-null columns
+  spilled). All-null columns therefore no longer appear at all.
+* A payload with its own top-level `_extra` field disables the spill for that segment.
+* C++ writes `_extra` with `encoding = zstd`, and Python's reference writer writes it raw.
+
+Result on a live sample: Jetstream segments shrank 6.4× and the total went from 3.8× to
+**0.64×** the raw JSON. Encode speed was unchanged. A field can be typed in one segment
+and spilled in another. `Segment.to_pandas(columns=[…])` rebuilds a requested column
+from `_extra` when it isn't stored.
 
 ### GH Archive layout in C++: hybrid
 

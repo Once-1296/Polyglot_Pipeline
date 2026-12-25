@@ -25,17 +25,18 @@ The user wanted each part as its own repo. `Polyglot_Pipeline/` is the superproj
 
 | path | branch | head | notes |
 |---|---|---|---|
-| `.` (superproject) | main | f044072 | `pipeline.toml`, `contracts/`, `Makefile`, `README.md`, this file |
-| `fetcher_go/` | main | afd03a0 | new repo, single initial commit |
-| `json_encoder_cpp/` | **feat/encoder** | 97fd003 | the user's pre-existing lilim repo. `main` = initial scaffold (bac0299). 61afef1 = lilim deps, 97fd003 = encoder |
-| `orchestrator_py/` | main | b354567 | new repo, single initial commit |
+| `.` (superproject) | main | (this commit) | `pipeline.toml`, `contracts/`, `Makefile`, `README.md`, this file |
+| `fetcher_go/` | main | f7dcd80 | Jetstream `max_replay` + backoff fix |
+| `json_encoder_cpp/` | main | 81f957d | the user's pre-existing lilim repo. `feat/encoder` was fast-forward merged into `main` on 2026-12-25 (the branch still exists at the same commit). 61afef1 = lilim deps, 97fd003 = encoder, 81f957d = sparse spill |
+| `orchestrator_py/` | main | 0d177df | phase-aware soak report, spill reader, dashboard rows/s, DICT null fix |
+
+Session 3's work (§6a) is committed but **not deployed**: soak 3 is still running the old binaries.
 
 - **No remotes exist anywhere.** The submodule URLs are `./<dir>`. When remotes exist, run
   `git submodule set-url <part> <url>`. Local clones need
   `git -c protocol.file.allow=always clone --recurse-submodules`.
 - Submodule `.git` dirs are **not** absorbed (each keeps its own `.git`), on purpose.
 - Workflow: commit inside the part, then `git add <part>` and commit in the superproject.
-- `HANDOFF.md` (this file) is **not committed** yet.
 - Commits so far used these trailers: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
   and a `Claude-Session:` link. Use whatever attribution your session's instructions give.
 
@@ -128,8 +129,46 @@ The network delivers ~80 MB/s of raw JSON, so the encoder is ~15× faster than n
   4–60 s while the data was hours old. Report upstream lag next to freshness, or exclude samples where lag > N s.
 - Consider capping how far back the Jetstream cursor may resume (or rate-limiting the replay), and backing off less
   aggressively than 1 min when the server drops us during a replay.
-- The soak warm-up skip is now a fixed 15 min (`WARMUP_S` in `soak.py`, uncommitted). On soak 1 it turns the false
-  175 MB/h leak into 33.9 MB/h.
+- The soak warm-up skip is now a fixed 15 min (`WARMUP_S` in `soak.py`, committed efd272b). On soak 1 it turns the
+  false 175 MB/h leak into 33.9 MB/h.
+
+## 6a. Session 3 (2026-12-25 afternoon): soak 3 + fixes
+
+**Soak 3 (6 h) is running:** 15:28 → ~21:28 IST, samples in `data/run/soak-1798192706.jsonl`. It runs on the
+**old** binaries (the fixes below aren't deployed yet). The pipeline, soak and `systemd-inhibit` (until ~21:43) were all
+started with `setsid nohup`, so they survive the Claude session. At its end, run
+`polyglot soak-report data/run/soak-1798192706.jsonl` with the *new* report code (the recorder prints the old one).
+It started 2.7 h behind: Jetstream caught up within ~18 min (4 reconnects). Encoder RSS was 713 MB at 18 min, so
+check the live-phase slope.
+
+Fixes made while it ran, all tested (go test, Catch2, pytest 19/19 incl. compat against the new C++ build):
+
+1. **Fetcher, Jetstream `max_replay`** (`pipeline.toml`: `max_replay = "1h"`). A stale cursor is clamped to
+   now − 1 h, with a `replay capped` warning that logs the skipped duration. Reasoning: the 2 GB retention held ~1.3 h,
+   so older replay was deleted on arrival. (With the spill below, 2 GB now holds much longer: revisit the 1 h.)
+   Verified live with a 3 h-old cursor and `max_replay = "2m"`.
+2. **Fetcher backoff:** a session that delivered events for ≥ 5 s now resets the backoff (`healthySession`).
+   Previously only > 1 min did, so replay sessions that the server dropped every ~40–70 s escalated to a 1 min wait.
+3. **Soak report is phase-aware:** a sample with a stream > 120 s behind upstream counts as catch-up. It's excluded
+   from freshness stats and verdicts, and RSS slopes start after both the warm-up and the catch-up. Notes report the
+   duration, max lag and reconnects. Soak 2 now reads PASS (encoder live slope −102 MB/h, Jetstream p95 6.25 s).
+   **Wikimedia replays too** (SSE `Last-Event-ID`): 7.4 h behind for 2 min in soak 2.
+4. **Dashboard:** the sources table shows `rows/s (1 min)` from published segments (`created_ns` + `row_count`)
+   next to the lumpy fetcher `records_per_s` (gotcha 10). The helper lives in `app.py`, so the running UI never
+   mixes old and new `polyglot` modules (gotcha 7).
+5. **Reader bug: all-null DICT columns crashed `to_pandas`.** C++ writes code 0 under nulls even with an *empty*
+   pool (live GH `payload.ref`/`ref_type` are all-null in Dec 2026). `pd.Categorical.from_codes` range-checked it.
+   Nulls are now mapped to −1 first. Found by rendering the dashboard headlessly with `streamlit.testing.AppTest`.
+6. **Generic sparse spill into `_extra`** (FORMAT.md "Generic layout: sparse spill"). The user picked this over a
+   Jetstream-specific hybrid. Columns in < 5% of a segment's rows are folded into one zstd JSON column, byte-identical
+   between C++ and Python. On a live sample, Jetstream segments are **6.4× smaller** and the total went from
+   3.8× to **0.64× the raw JSON**, at the same speed. `Segment.to_pandas(columns=[…])` rebuilds spilled columns.
+   All-null columns are no longer stored.
+
+**To deploy:** stop the pipeline (SIGINT the supervisor PID from `status.json`), then `make build && make test`
+(this rebuilds the release encoder and fetcher), then `make run`. The C++ was tested from `json_encoder_cpp/build/spill`
+(a separate build dir, so the running binary wasn't replaced). Delete it after deploying. Run the compat test against a
+non-release binary with `POLYGLOT_CPP_CLI=<path> uv run pytest`.
 
 ## 7. Things that bit us (gotchas)
 
@@ -156,6 +195,12 @@ The network delivers ~80 MB/s of raw JSON, so the encoder is ~15× faster than n
     (every 5 s) and rates over 5 s windows, so p50 can read 0. Use encoder rows for stream throughput.
 11. **Bad input is handled differently:** Python quarantines a whole chunk on one bad line, while C++
     skips bad lines (`bad_lines`). This is documented in FORMAT.md.
+12. **Background tasks die with the Claude session.** Soak 2's `systemd-inhibit` was killed when the CLI exited.
+    Use `setsid nohup … &` for anything that must outlive the session.
+13. **Don't replace binaries or restart processes mid-soak.** Build into a separate dir, and keep new dashboard code
+    out of `polyglot/*` modules that the running UI has already imported.
+14. **Both streams resume from a saved cursor,** so the first minutes after any downtime are a replay at link speed.
+    Freshness (measured from receipt) can't see that: check `upstream_lag_s`.
 
 ## 8. Data on disk (`data/`, ignored by git)
 
@@ -174,11 +219,12 @@ The network delivers ~80 MB/s of raw JSON, so the encoder is ~15× faster than n
    skip a fixed warm-up (e.g. 15 min), not 10% of the samples.
 2. **Create remotes** (lilim set up GitLab CI for the C++ repo), set the submodule URLs, and
    decide whether `json_encoder_cpp` should merge `feat/encoder` into `main`.
-3. **Make the `processes`/`sources` table in the dashboard use encoder rows/s** for streams (gotcha 10).
+3. ~~Dashboard rows/s~~ and ~~stream segment size~~: done in session 3 (§6a), deploy pending.
 4. **Optional encoder work:**
-   - Hybrid layouts for Jetstream/Wikimedia. Generic output is ~2× the raw size, the same problem GH had.
-   - Dictionary/zstd for wide generic STR columns.
-   - Segment compaction for the many small live segments.
+   - Zstd for wide dense generic STR columns (Wikimedia is dense text: the spill saves only ~5% there).
+   - Segment compaction: Wikimedia has ~1,700 segments of ~200–400 rows (5 s rotation). The reader has to merge
+     the column unions and handle differing dtypes. Alternatively, rotate streams less often, at a freshness cost.
+   - Revisit Jetstream `max_replay` and the retention caps now that segments are ~6× smaller.
 5. **Upload:** possibly a Streamlit "upload/explore a corpus day" flow, or more GH queries
    (time-to-merge would need more hot fields in the hybrid layout).
 
