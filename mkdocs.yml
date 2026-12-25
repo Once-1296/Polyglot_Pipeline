@@ -1,0 +1,41 @@
+site_name: Polyglot Pipeline
+site_description: A Go → C++ → Python data pipeline over GH Archive, Bluesky Jetstream, Wikimedia and USGS
+repo_url: https://github.com/Once-1296/Polyglot_Pipeline
+repo_name: Once-1296/Polyglot_Pipeline
+copyright: MIT licensed · v0.1.0
+
+theme:
+  name: material
+  features: [navigation.sections, navigation.top, content.code.copy, toc.follow]
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle: { icon: material/weather-night, name: Dark mode }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle: { icon: material/weather-sunny, name: Light mode }
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - { name: mermaid, class: mermaid, format: !!python/name:pymdownx.superfences.fence_code_format }
+
+nav:
+  - Overview: index.md
+  - How it fits together: architecture.md
+  - The three parts:
+      - Go fetcher: fetcher.md
+      - C++ encoder: encoder.md
+      - Python orchestrator & dashboard: orchestrator.md
+  - Results: results.md
+  - Uses: use-cases.md
+  - Improvements: improvements.md
+  - Background:
+      - Original idea: ORIGINAL_IDEA.md

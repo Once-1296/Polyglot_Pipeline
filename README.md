@@ -33,7 +33,9 @@ Known limitations for v0.1.0:
 * **Bad input is handled differently:** the C++ encoder skips malformed lines, while the Python reference quarantines the whole chunk.
 * GH Archive volume dropped 15–40× in late 2025, so heavy benchmarks use the 2025-06-04 corpus.
 
-The project began as [this brainstorm](docs/ORIGINAL_IDEA.md).
+**Docs:** a MkDocs site in `docs/` covers how each part works, how they fit together, results, uses and
+improvements. Build it with `make docs` (output in `site/`), or preview it with `uvx --with mkdocs-material mkdocs serve`.
+A resume-ready summary is in [RESUME.md](RESUME.md). The project began as [this brainstorm](docs/ORIGINAL_IDEA.md).
 
 ## Repo layout & quickstart
 

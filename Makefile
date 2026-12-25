@@ -1,4 +1,4 @@
-.PHONY: build go py cpp test run bench bench-compare clean
+.PHONY: build go py cpp test run bench bench-compare clean docs
 
 build: go py cpp
 
@@ -32,3 +32,7 @@ bench-compare: build
 
 clean:
 	rm -rf data fetcher_go/bin
+
+# Docs site (MkDocs Material) from docs/ into site/. `mkdocs serve` for a live preview.
+docs:
+	uvx --with mkdocs-material mkdocs build --strict
