@@ -1,0 +1,190 @@
+# Handoff: Polyglot Pipeline
+
+Written 2026-12-24 at the end of the first working session. This file is for the next agent
+(new chat, no shared context). The README covers the original idea. **This file covers
+what exists, what was decided, what was measured, and what's next.**
+
+## 1. What this is
+
+A three-process data pipeline. Each process is in the language that suits its job:
+
+```
+web APIs/streams ──Go fetcher──▶ data/staging/*.jsonl[.gz] ──C++ encoder──▶ data/segments/*.bin ──Python──▶ Streamlit
+                    (fetcher_go)                            (json_encoder_cpp)                 (orchestrator_py)
+```
+
+- **Go** fetches concurrently and writes raw JSON "chunks" (written to `.tmp`, then renamed).
+- **C++** parses the chunks (simdjson), writes immutable columnar "segments", and dedupes streams.
+- **Python** supervises all processes, reads segments zero-copy via mmap, serves the dashboard, and runs benchmarks and soaks.
+- **The contract between them is `contracts/FORMAT.md`. Read it first.** It defines the
+  byte layouts, the encoder CLI, the dedupe rules and the GH Archive "hybrid" column layout.
+
+## 2. Repos (git submodules)
+
+The user wanted each part as its own repo. `Polyglot_Pipeline/` is the superproject.
+
+| path | branch | head | notes |
+|---|---|---|---|
+| `.` (superproject) | main | f044072 | `pipeline.toml`, `contracts/`, `Makefile`, `README.md`, this file |
+| `fetcher_go/` | main | afd03a0 | new repo, single initial commit |
+| `json_encoder_cpp/` | **feat/encoder** | 97fd003 | the user's pre-existing lilim repo. `main` = initial scaffold (bac0299). 61afef1 = lilim deps, 97fd003 = encoder |
+| `orchestrator_py/` | main | b354567 | new repo, single initial commit |
+
+- **No remotes exist anywhere.** The submodule URLs are `./<dir>`. When remotes exist, run
+  `git submodule set-url <part> <url>`. Local clones need
+  `git -c protocol.file.allow=always clone --recurse-submodules`.
+- Submodule `.git` dirs are **not** absorbed (each keeps its own `.git`), on purpose.
+- Workflow: commit inside the part, then `git add <part>` and commit in the superproject.
+- `HANDOFF.md` (this file) is **not committed** yet.
+- Commits so far used these trailers: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
+  and a `Claude-Session:` link. Use whatever attribution your session's instructions give.
+
+## 3. Build / test / run
+
+Toolchain: Go 1.27, Python 3.12 + uv, g++ 16 / clang, CMake + Ninja, Conan 2.34, lilim.
+
+```sh
+make build          # go build, uv sync, and cmake release for C++ (first C++ configure builds Conan deps, ~2 min)
+make test           # go vet/test + ctest (Catch2) + pytest (16 tests, incl. a C++↔Python compat test)
+make run            # supervisor: fetcher + C++ encoder + dashboard at http://localhost:8501
+make bench          # C++ on the frozen corpus (reuses data/bench/corpus if present)
+make bench-compare  # python vs cpp-generic vs cpp on 2 corpus hours
+uv run --project orchestrator_py polyglot soak --duration 2h   # while `make run` is running
+uv run --project orchestrator_py polyglot soak-report [file]
+```
+
+- The C++ side is managed by **lilim**. Add dependencies with `lilim add dep …`, or edit
+  `lilim.toml` and run `lilim sync`. Don't hand-edit lilim-managed files (`cmake/*`,
+  `conanfile.py`, `CMakePresets.json`). `CMakeLists.txt`, `src/`, `apps/` and `tests/test_main.cpp` are ours.
+- The CLI binary is at `json_encoder_cpp/build/release/json_encoder_cli`.
+
+## 4. Decisions the user made (don't relitigate)
+
+- **Sources:**
+  - GH Archive is the main source and benchmark. The **frozen corpus is the full day 2025-06-04**.
+  - Bluesky Jetstream and Wikimedia EventStreams are the "true live" sources.
+  - USGS earthquakes is the small edge-case source.
+- **Disk budget: 20 GB** for everything under `data/`. The fetcher pauses when the budget is exceeded or when **< 10 GB is free**.
+- **GH Archive layout in C++: hybrid.** That means 20 typed columns plus the raw `payload` as one zstd STR column (see FORMAT.md).
+- **Go WebSocket client: hand-rolled** (`fetcher_go/internal/ws`). Go stays stdlib-only, so no deps.
+- **Three separate repos as submodules.**
+- The user asked to **always keep an eye on disk space and network speed.**
+
+## 5. Machine limits (measured)
+
+- Disk: ~74 GB free on `/` (198 GB total). **`/tmp` is a 15 GB tmpfs (RAM): never put bulk data there.**
+- Network: **~10.8–12 MB/s total, link-bound.** Parallel downloads don't help.
+- Hardware: 16 cores, 31 GB RAM (~19 GB available). AVX2, no AVX-512.
+- **GH Archive volume dropped 15–40× from late 2025.** 2025-06 hours are ~78 MB gzip (550 MB raw, ~190k events). Hours in Dec 2026 are ~5 MB. Live GH Archive is therefore light, and heavy benchmarks must use the 2025 corpus.
+- Live stream rates: Jetstream ~440–600 events/s (~230 KB/s); Wikimedia ~30–45 events/s.
+
+## 6. Results so far
+
+**Encoders on the corpus.** The corpus is 24 chunks: 2.38 GB on disk, 15.04 GB raw, 3.6M events.
+
+| impl | throughput (raw JSON) | segments vs raw | peak RSS |
+|---|---|---|---|
+| Python (2 h) | 10.9 MB/s | 1.7× larger | — |
+| C++ generic (2 h) | 206 MB/s | 1.7× larger (identical to Python) | 4.1 GB |
+| **C++ hybrid, 4 threads (full day)** | **1.17 GB/s** (12.9 s) | **8.8× smaller** (1.72 GB) | 3.4 GB |
+| C++ hybrid, 8 threads | 1.77 GB/s (8.5 s) | 8.8× smaller | 6.5 GB |
+
+The network delivers ~80 MB/s of raw JSON, so the encoder is ~15× faster than needed.
+
+**Soak.** It was planned for 2 h but **stopped at 34 min** (the user had to shut down). Samples are in
+`data/run/soak-1798131025.jsonl`, and the report is `soak-1798131025.report.json`.
+
+- **Freshness** (time from receipt to a published segment), p50 / p95 / max:
+  - Jetstream: 4.3 / 5.3 / 5.3 s
+  - Wikimedia: 4.2 / 6.0 / 7.4 s
+
+  That's essentially the 5 s chunk rotation.
+- **Backlog** was 0 the whole time. 0 failures, 0 bad lines, 0 dups, 0 restarts. Wikimedia reconnected twice and resumed fine.
+- **Encoder: 714 chunks, 1.06M rows.** Chunk times p50 / p95 / max were 34 / 133 / 240 ms. Total CPU was 9.5 s over 34 min (~0.5%).
+- **Encoder RSS plateaued.** It went 98 → 333 MB in the first ~9 min, then only +9 MB over the next 23 min.
+  The report's "possible leak (175 MB/h)" verdict is **an artifact**: the slope is dominated by
+  warm-up, because only the first 10% of samples are skipped.
+- Fetcher stayed at ~23–30 MB, UI at ~66 MB.
+- **Not covered:** retention never triggered live. Jetstream segments reached 1.5 GB of their 2 GB cap.
+  A long soak is still needed for retention, overnight RSS, and the GH Archive hourly roll-over.
+
+**Soak 2 (2026-12-25, full 2 h, 10:47–12:47 IST).** Samples are in `data/run/soak-1798175824.jsonl`
+(report `.report.json`). The run had two phases, because Jetstream resumed from yesterday's saved cursor **11.7 h behind**:
+
+- **Catch-up (10:47–12:02).** Jetstream replayed at ~18k ev/s, saturating the ~12 MB/s link. The server dropped the
+  connection about once a minute (49 reconnects, EOF or reset), and redelivered events were deduped correctly (99k dups).
+  The encoder kept up (backlog ≤ 1, chunk p95 219 ms). Its RSS rose to ~500 MB because of the 8 MB size-capped chunks.
+- **Live (12:02–12:46).** Lag ≤ 51 s, 1 reconnect. Jetstream freshness p50 / p95 / max 3.5 / 6.2 / 6.4 s, Wikimedia p95 6.1 s.
+  Encoder RSS stayed flat between 450 and 507 MB, ending at 456 (slope slightly negative). **No leak.**
+- **Retention works live:** Jetstream held at 2.0 GB and Wikimedia at ~0.5 GB. GH Archive hourly roll-over worked
+  (hours 3, 4, 5 and 6 each arrived at about :15 past the hour).
+- 0 restarts, 0 failures, 0 bad lines. `data/` stayed at 6.3 GB and free disk never dropped below 72 GB.
+- The report's two verdicts ("encoder possible leak 100 MB/h", "Jetstream p95 freshness 61 s") are **both catch-up
+  artifacts**. The report doesn't split by phase yet.
+- Live row rate was only ~323 rows/s across all sources, below the ~470–640 expected. That's possibly holiday traffic.
+
+**Follow-ups from soak 2:**
+- Freshness is measured from `_fetched_at` (receipt), so it can't see upstream staleness: during catch-up it read
+  4–60 s while the data was hours old. Report upstream lag next to freshness, or exclude samples where lag > N s.
+- Consider capping how far back the Jetstream cursor may resume (or rate-limiting the replay), and backing off less
+  aggressively than 1 min when the server drops us during a replay.
+- The soak warm-up skip is now a fixed 15 min (`WARMUP_S` in `soak.py`, uncommitted). On soak 1 it turns the false
+  175 MB/h leak into 33.9 MB/h.
+
+## 7. Things that bit us (gotchas)
+
+1. **simdjson On-Demand picks its SIMD kernel at *compile* time.** Without `-march` it is the
+   scalar "fallback". `JSON_ENCODER_CPP_NATIVE` (default ON) adds `-march=native`, which gives the haswell kernel.
+   `simdjson::builtin_implementation()` lies here, because it's compiled inside the prebuilt
+   lib. Check the `SIMDJSON_BUILTIN_IMPLEMENTATION` macro in *our* compilation unit instead.
+2. **Stream dedupe must use a hash of the raw payload bytes.**
+   - `(did, time_us)` is not unique: one Jetstream commit emits post + threadgate + postgate (~2% of events).
+   - Wikimedia SSE ids are ms timestamps that repeat.
+
+   Natural keys silently dropped real events; this is fixed and tested.
+3. **Memory:** the GH `payload` column must stream into zstd (`ZstdStream`). Buffering it, plus
+   `ZSTD_compressBound` with no shrink, cost ~1 GB per thread.
+4. **Range-for over `get_object().value_unsafe()`** dangles in C++20. Copy the `dom::object` handle first.
+5. **Vega-Lite shows times in the browser's local zone** (the user is in IST). Charts use `scale=alt.Scale(type="utc")`.
+6. **The Streamlit dark background is `#171614`** (sampled), not `#0e1117`. The dataviz palette
+   was validated against `#ffffff` / `#171614`.
+7. **Streamlit doesn't reload imported modules.** After editing `polyglot/*.py`, restart the server.
+8. **`pkill -f <pattern>` matched our own shell** and killed it. Kill by port (`fuser -k 8502/tcp`) or by exact PID.
+9. **The supervisor's `cpu_pct` uses a 2 s window,** so a low-duty encoder reads 0%. The soak recorder now
+   stores cumulative `cpu_s` and the report diffs it. The 2026-12-24 soak predates this, so its encoder CPU column reads ~0.
+10. **Fetcher `records_per_s` for streams is lumpy.** Records are counted at chunk commit
+    (every 5 s) and rates over 5 s windows, so p50 can read 0. Use encoder rows for stream throughput.
+11. **Bad input is handled differently:** Python quarantines a whole chunk on one bad line, while C++
+    skips bad lines (`bad_lines`). This is documented in FORMAT.md.
+
+## 8. Data on disk (`data/`, ignored by git)
+
+- `bench/corpus/gharchive/`: the frozen 2025-06-04 corpus (2.3 GB). **Keep it:** re-downloading costs ~3 min and 1.9 GB.
+- `bench/segments/`: the hybrid C++ output for that day (1.6 GB), kept for the dashboard's
+  "Frozen corpus" mode in the GH Archive analytics tab. Safe to delete.
+- `bench/report-*.json`: benchmark reports.
+- `segments/`, `staging/`, `run/`: live pipeline state. `run/` holds the logs, `status.json` and the soak files.
+- Total ~5.4 GB of the 20 GB budget.
+
+## 9. Suggested next steps
+
+1. **Run a full soak** (≥ 2 h, ideally overnight): `make run`, then `polyglot soak --duration 8h`.
+   Confirm that retention triggers (Jetstream hits 2 GB in ~1.3 h), that RSS stays flat, and that GH
+   Archive's hourly roll-over works. Also fix the soak report's slope:
+   skip a fixed warm-up (e.g. 15 min), not 10% of the samples.
+2. **Create remotes** (lilim set up GitLab CI for the C++ repo), set the submodule URLs, and
+   decide whether `json_encoder_cpp` should merge `feat/encoder` into `main`.
+3. **Make the `processes`/`sources` table in the dashboard use encoder rows/s** for streams (gotcha 10).
+4. **Optional encoder work:**
+   - Hybrid layouts for Jetstream/Wikimedia. Generic output is ~2× the raw size, the same problem GH had.
+   - Dictionary/zstd for wide generic STR columns.
+   - Segment compaction for the many small live segments.
+5. **Upload:** possibly a Streamlit "upload/explore a corpus day" flow, or more GH queries
+   (time-to-merge would need more hot fields in the hybrid layout).
+
+## 10. Memory
+
+There are persistent notes for future sessions in
+`~/.claude/projects/-home-archuserbtw-boot-dev-folder-Polyglot-Pipeline/memory/`
+(index: `MEMORY.md`): pipeline decisions, machine limits, the soak, and the repo layout.
+`soak-2026-12-24.md` there is now superseded by §6 above.
